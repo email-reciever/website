@@ -17,5 +17,5 @@ jobs:
     steps:
       - name: backfill missing history
         run: |
-          URL="${{ secrets.WORKER_RSS_URL || 'https://subscribe-email.jiangjiangjiangxi.workers.dev/rss' }}"
+          URL="https://subscribe-email.jiangjiangjiangxi.workers.dev/rss"
           curl --fail --silent --show-error --max-time 180 -X POST "${URL}?backfill=1"

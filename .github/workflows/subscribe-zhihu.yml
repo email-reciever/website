@@ -11,5 +11,5 @@ jobs:
     steps:
       - name: send trigger curl
         run: |
-          URL="${{ secrets.WORKER_URL || 'https://subscribe-email.jiangjiangjiangxi.workers.dev/zhihu' }}"
+          URL="https://subscribe-email.jiangjiangjiangxi.workers.dev/zhihu"
           curl --fail --silent --show-error --max-time 180 -X POST "$URL"

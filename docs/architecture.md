@@ -96,7 +96,7 @@ sequenceDiagram
 - **alexkondov**:博客归档 `alexkondov.com/articles/`,条目链接有稳定的 `.article-link` 类;SSR 全文直接 article 模式
 - 爬取前先对照去重列表,已发布的条目只花一次列表页请求
 
-**调度**:cron(`[triggers]` 每 6h 常规同步 + 每日 03:15 历史回填)+ 手动 `POST /rss`、`POST /rss?backfill=1`(GH workflow `subscribe-rss.yml` / `backfill-rss.yml`,复用 secrets `WORKER_RSS_URL`)。回填从 feed **最旧的缺失条目**开始,按 GUID 元数据 + manifest 的 `origin_url` 双重去重,每源每次 1 篇串行推进,避免免费额度耗尽。
+**调度**:cron(`[triggers]` 每 6h 常规同步 + 每日 03:15 历史回填)+ 手动 `POST /rss`、`POST /rss?backfill=1`(GH workflow `subscribe-rss.yml` / `backfill-rss.yml`,直接 POST 公开 Worker 地址)。回填从 feed **最旧的缺失条目**开始,按 GUID 元数据 + manifest 的 `origin_url` 双重去重,每源每次 1 篇串行推进,避免免费额度耗尽。
 
 **内容校正**(`utils/reconcile.ts`,worker cron `45 4 * * *` + `reconcile-content.yml` + `POST /rss?reconcile=1`):按 `origin_url` 找到已归档文章对应的源条目,优先修复空正文 / 未翻译 / 缺 `source_hash` 的文章,源 HTML 哈希变化时**原地更新同一 slug**(不新建文章),并同步 manifest。每源每次 1 篇,与回填共用 fan-out 机制。
 
@@ -128,7 +128,7 @@ sequenceDiagram
 
 - worker secrets:`REPO_TOKEN`(GitHub PAT)、`ZHIHU_COOKIE`、`ENV`(设 `dev` 时写入走本地 deno server)
 - worker vars:`TR_PROVIDER`(`google` 非 AI 默认 / `ai`)、`TR_MODEL`(AI 模型覆盖)
-- GitHub secrets:`WORKER_URL`(zhihu 手动触发)、`WORKER_RSS_URL`(RSS 手动补跑,`https://<worker>/rss`)
+- GitHub Actions 直接 POST 公开 Worker(`/rss`、`/rss?backfill=1`、`/rss?reconcile=1`、`/zhihu`),不依赖 repository secrets;Worker 侧写 GitHub 仍使用 `GITHUB_TOKEN` secret。
 - 部署:`corepack pnpm deploy`(website → Cloudflare Workers,worker 名 `email-reciever-website`);`corepack pnpm parser:deploy`。若仍看到 `chore(blog): src/content/*.mdx` 提交,说明线上 parser 仍是旧版本,先重新部署 parser,再执行 `pnpm migrate` 收编遗留文件
 - 若列表/详情冷渲染 CPU 超出免费额度(10ms),优先确认缓存命中率;必要时升级 Workers Paid
 - 重建索引:本地 `corepack pnpm migrate --force`
