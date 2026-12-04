@@ -126,6 +126,16 @@ async function updateBlog(
 
 /** reconcile a handful of posts for one source, in its own invocation */
 export async function reconcileSource(key: SenderType, env: Env, adapter: AdapterMap) {
+  try {
+    await reconcileSourceInner(key, env, adapter);
+  } catch (e) {
+    // A GitHub 409 (manifest race), a missing post or an upstream fetch error
+    // must never surface as Worker 1102 — the next cron run will retry.
+    logger(env, `reconcile aborted: ${key}`, e);
+  }
+}
+
+async function reconcileSourceInner(key: SenderType, env: Env, adapter: AdapterMap) {
   const rss = RSS_SOURCES[key as keyof typeof RSS_SOURCES];
   const archive = ARCHIVES_SOURCES[key as keyof typeof ARCHIVES_SOURCES];
   if (!rss && !archive) return;

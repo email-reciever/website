@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { javascriptweekly } from "../src/adapters/javascriptweekly";
 import { cleanMarkdown, extractHtml, visibleLength } from "../src/utils/extract";
 
 describe("source-aware extraction", () => {
@@ -57,6 +58,16 @@ describe("source-aware extraction", () => {
     const result = cleanMarkdown(md, "awsml");
     expect(result).toContain("More real content.");
     expect(result).not.toMatch(/About the authors|appeared first on/);
+  });
+
+  it("keeps the whole newsletter when the unsubscribe marker disappeared", () => {
+    const html = `
+      <p>#&#8203;811 — November 17, 2026</p>
+      <p>The real story stays here.</p>
+      <p>Some more issue content with no unsubscribe footer at all.</p>`;
+    const output = javascriptweekly("", html, []);
+    expect(output.blogContent).toContain("The real story stays here.");
+    expect(output.blogContent.length).toBeGreaterThan(40);
   });
 
   it("measures visible text length for teaser detection", () => {
