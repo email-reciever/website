@@ -77,7 +77,12 @@ export async function renderItem(
     const collector = adapter[key];
     if (!collector) throw new Error(`no adapter registered for ${key}`);
     const output = await collector("", html, [], env);
-    content = cleanMarkdown(output.blogContent || "", key);
+    const sliced = cleanMarkdown(output.blogContent || "", key);
+    const full = cleanMarkdown(html2md(html).md, key);
+    // Adapters rely on string markers ("Change your email address", etc.).
+    // Upstream templates change and a missing marker used to silently produce
+    // an empty post. Fall back to the whole (already cleaned) body instead.
+    content = sliced.length >= 120 || full.length <= sliced.length ? sliced : full;
     if (output.origin_url) {
       originUrl = output.origin_url;
     }

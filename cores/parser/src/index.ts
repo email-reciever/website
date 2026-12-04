@@ -123,7 +123,7 @@ interface RequestBody {
 
 export default {
   // manual batch/debug route, used by the deno server batch-update flow
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { url } = request;
     const { pathname } = new URL(url);
     if (pathname === "/") {
@@ -182,12 +182,14 @@ export default {
           : params.get("backfill") === "1"
             ? "backfill"
             : "sync";
-      const detail = await fanOutSync(env, mode);
+      // This is a fire-and-forget trigger (GitHub Action / manual backup).
+      // Serial fan-out of 17 sources can outlive the HTTP request; waitUntil
+      // keeps it running while the caller gets an immediate 200.
+      if (ctx) ctx.waitUntil(fanOutSync(env, mode));
       return Response.json({
-        synced: Date.now(),
+        started: Date.now(),
         mode,
         sources: ALL_SYNC_KEYS.length,
-        detail,
       });
     } else if (pathname.startsWith("/rss/reconcile/")) {
       const key = decodeURIComponent(pathname.slice("/rss/reconcile/".length)) as SenderType;

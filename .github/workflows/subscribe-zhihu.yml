@@ -10,8 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: send trigger curl
-        uses: indiesdev/curl@v1.1
-        with:
-          method: "POST"
-          url: ${{ secrets.WORKER_URL }}
-          timeout: 100000
+        run: |
+          URL="${{ secrets.WORKER_URL || 'https://subscribe-email.jiangjiangjiangxi.workers.dev/zhihu' }}"
+          curl --fail --silent --show-error --max-time 180 -X POST "$URL"

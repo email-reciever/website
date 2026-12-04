@@ -21,7 +21,9 @@ const DEFAULT_PROVIDER: Provider = "mymemory";
 /** outer chunk sizes; MyMemory splits its chunks into small HTTP requests */
 const CHUNK_CHARS: Record<Provider, number> = { mymemory: 1200, ai: 4000, google: 1200 };
 const MYMEMORY_REQUEST_CHARS = 420;
-const CHUNK_TIMEOUT_MS = 45_000;
+const CHUNK_TIMEOUT_MS = 12_000;
+/** Whole-item cap. Translation is best-effort: never let it stall an ingest. */
+const ITEM_TIMEOUT_MS = 12_000;
 const THROTTLE_MS = 300;
 const MYMEMORY_THROTTLE_MS = 200;
 /** Workers free plan: 50 subrequests per invocation. Keep translation under it. */
@@ -77,16 +79,19 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** keyless, quota-friendly provider; sends many small GETs per outer chunk */
 async function myMemoryTranslate(chunk: string, env: Env, budget: { used: number }) {
-  if (MARKER_RE.test(chunk)) {
-    // A split could cut a code placeholder — let the LLM providers handle it.
-    MARKER_RE.lastIndex = 0;
-    throw new Error("mymemory skipped: chunk contains code placeholders");
-  }
-  MARKER_RE.lastIndex = 0;
+  // MyMemory would rewrite/mangle `<P|12-5-99/>` markers. Stash them as plain
+  // ASCII tokens so the chunk can still be translated, then restore verbatim.
+  // Splitting cannot cut a token because translation validation compares the
+  // marker multiset afterwards.
+  const stash: string[] = [];
+  const masked = chunk.replace(MARKER_RE, (marker) => {
+    stash.push(marker);
+    return `QZPLH${stash.length - 1}ZQ`;
+  });
 
   const pieces: string[] = [];
-  for (let i = 0; i < chunk.length; i += MYMEMORY_REQUEST_CHARS) {
-    pieces.push(chunk.slice(i, i + MYMEMORY_REQUEST_CHARS));
+  for (let i = 0; i < masked.length; i += MYMEMORY_REQUEST_CHARS) {
+    pieces.push(masked.slice(i, i + MYMEMORY_REQUEST_CHARS));
   }
 
   const translated: string[] = [];
@@ -123,7 +128,16 @@ async function myMemoryTranslate(chunk: string, env: Env, budget: { used: number
     translated.push(text);
     await sleep(MYMEMORY_THROTTLE_MS);
   }
-  return translated.join("");
+  const joined = translated.join("");
+  // Restore placeholders even when the provider lightly reformatted the token.
+  const restored = joined.replace(
+    /QZPLH(\d+)ZQ/g,
+    (_, index: string) => stash[Number(index)] ?? "",
+  );
+  if (stash.length && markersOf(restored).join("\n") !== markersOf(chunk).join("\n")) {
+    throw new Error("mymemory lost a code placeholder");
+  }
+  return restored;
 }
 
 /** keyless google gtx endpoint (often rate-limited from datacenter IPs) */
@@ -146,6 +160,8 @@ async function googleTranslate(chunk: string, budget: { used: number }) {
 
 /** Workers AI instruct LLM translation */
 async function aiTranslate(chunk: string, env: Env, budget: { used: number }) {
+  // Local dev / deployments without an AI binding must not burn 45s per chunk.
+  if (!env.AI) throw new Error("workers ai binding unavailable");
   if (budget.used >= MAX_TRANSLATE_REQUESTS)
     throw new Error("translation request budget exhausted");
   budget.used += 1;
@@ -222,9 +238,21 @@ export async function translate(content: string, env: Env): Promise<string> {
 
   const chunks = splitIntoChunks(content, CHUNK_CHARS[primary]);
   const budget = { used: 0 };
+  const deadline = Date.now() + ITEM_TIMEOUT_MS;
   const translated: string[] = [];
   for (const chunk of chunks) {
-    translated.push(await translateChunk(chunk, chain, env, budget));
+    if (Date.now() >= deadline) {
+      // Translation is best-effort: keep the original rather than blocking the
+      // ingest (which would leave the post with an empty body).
+      translated.push(chunk);
+      continue;
+    }
+    try {
+      translated.push(await translateChunk(chunk, chain, env, budget));
+    } catch (e) {
+      logger(env, "translate chunk kept as source", e);
+      translated.push(chunk);
+    }
   }
   return translated.join("\n\n");
 }
